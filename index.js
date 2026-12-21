@@ -1669,6 +1669,7 @@ async function connectToWhatsApp(external) {
             wdTouch(); wdConnected = true; wdStart(); // WATCHDOG-EVT : armé à l'ouverture
             dfOnOpen(); // DEAF-WD
             console.log('[INFO] Successfully connected to WhatsApp!');
+            lastQrString = null; lastQrAt = 0; lastPairingCode = null;
             scheduler.startScheduler(socket, { getStatusJidList: getStatusAudience });
 
             // Force presence for status to trigger key exchange
