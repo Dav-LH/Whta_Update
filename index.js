@@ -4415,7 +4415,11 @@ app.post('/api/ai/reload-personality', (req, res) => {
     res.json({ reloaded: true, providers: n });
 });
 
-const HOST = process.env.BIND_HOST || '127.0.0.1';
+// Sur un PaaS (Hostless/Railway/Render...), le proxy/healthcheck joint le
+// conteneur par son IP externe et injecte PORT : écouter sur 127.0.0.1 rend
+// le service injoignable → la plateforme finit par envoyer SIGTERM.
+// En local/VPS (pas de PORT injecté), on reste sur 127.0.0.1 par défaut.
+const HOST = process.env.BIND_HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 app.listen(PORT, HOST, () => console.log(`[SERVER] http://${HOST}:${PORT}`));
 
 if (process.env.SKIP_LEGACY_SESSION === '1') {
