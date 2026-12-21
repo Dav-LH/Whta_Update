@@ -1,0 +1,22 @@
+{
+  "prefix": "?",
+  "isActivelyLiking": false,
+  "isViewOnly": false,
+  "ghostMode": false,
+  "focusViewOnly": false,
+  "antiDeleteEnabled": true,
+  "antiDeleteStatusEnabled": true,
+  "sendWelcomeMessage": true,
+  "recoverToSelf": true,
+  "likePermanentlyOff": false,
+  "fixedEmoji": null,
+  "focusJid": null,
+  "focusTargets": {},
+  "discreteTargets": [],
+  "statusBlacklist": [],
+  "antiDeleteFocus": [],
+  "antiDeleteSkipGroups": [],
+  "aiAllowedNumbers": [],
+  "aiBlockedNumbers": [],
+  "aiRomanticNumbers": []
+}
