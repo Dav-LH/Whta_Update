@@ -339,6 +339,17 @@ let lastQrString = null;
 let lastQrAt = 0;
 let lastPairingCode = null;
 let lastPairingCodeAt = 0;
+let waConnected = false;
+
+// Baileys renseigne creds.me = { id: <numéro>, name: '~' } DÈS qu'un pairing
+// code est demandé, avant toute validation sur le téléphone. Un vrai appairage
+// renseigne en plus me.lid, creds.account, creds.platform et un id avec device.
+// Sans ce test, le bot se croit appairé et n'émet plus ni QR ni code.
+function isPairedCreds(creds) {
+    if (!creds || !creds.me || !creds.me.id) return false;
+    if (creds.me.name === '~' && !creds.me.lid && !creds.account && !creds.platform) return false;
+    return true;
+}
 
 // ── Cache VV (Vue Unique) ──────────────────────────────────────────────────
 // Les VV arrivent sur le device lié SANS la clé de média : WhatsApp ne livre
@@ -1146,6 +1157,12 @@ async function connectToWhatsApp(external) {
             socket = external.socket;
         } else {
         const { state, saveCreds } = await useMultiFileAuthState(sessionAuthDir);
+        if (state.creds.me && !isPairedCreds(state.creds)) {
+            console.log('[PAIRING] Session non finalisée (creds.me factice) → réinitialisation du pairing.');
+            delete state.creds.me;
+            delete state.creds.pairingCode;
+            await saveCreds();
+        }
         const { version, isLatest } = await fetchLatestBaileysVersion();
         console.log(`[INFO] Using WhatsApp v${version.join('.')}, isLatest: ${isLatest}`);
 
@@ -1263,14 +1280,14 @@ async function connectToWhatsApp(external) {
         } catch (e) { console.log('[STATUS-WIRE] init échoué :', e && e.message); }
 
     // Handle pairing code
-    if (config.usePairingCode && !state.creds.me) {
+    if (config.usePairingCode && !isPairedCreds(state.creds)) {
         if (!config.phoneNumber || config.phoneNumber === "1234567890") {
             console.error('[ERROR] phone number issues in config.js');
             process.exit(1);
         }
 
         const askPairingCode = async () => {
-            if (socket.authState?.creds?.me) return;
+            if (waConnected || isPairedCreds(socket.authState?.creds)) return;
             try {
                 const code = await socket.requestPairingCode(config.phoneNumber);
                 lastPairingCode = code;
@@ -1290,7 +1307,7 @@ async function connectToWhatsApp(external) {
         // quand il a expiré, jusqu'à ce que la session soit appairée.
         if (global.__dazPairTimer) clearInterval(global.__dazPairTimer);
         global.__dazPairTimer = setInterval(() => {
-            if (socket.authState?.creds?.me) {
+            if (waConnected || isPairedCreds(socket.authState?.creds)) {
                 clearInterval(global.__dazPairTimer);
                 global.__dazPairTimer = null;
                 lastPairingCode = null;
@@ -1620,6 +1637,7 @@ async function connectToWhatsApp(external) {
         }
 
         if (connection === 'close') {
+            if (!managedOutside) waConnected = false;
             if (global.__dazStatusPresenceTimer) { clearInterval(global.__dazStatusPresenceTimer); global.__dazStatusPresenceTimer = null; } // STATUS-PRESENCE-JOSIAS
             wdConnected = false; // WATCHDOG-EVT
             dfOfflineDone = false; dfHadClose = true; dfCloseSeen = true; // DEAF-WD
@@ -1665,6 +1683,7 @@ async function connectToWhatsApp(external) {
                 console.log('[INFO] Session déconnectée (loggedOut). Supprime auth_info_baileys/ puis redémarre pour scanner un nouveau QR.');
             }
         } else if (connection === 'open') {
+            if (!managedOutside) waConnected = true;
             reconnectAttempts = 0;
             wdTouch(); wdConnected = true; wdStart(); // WATCHDOG-EVT : armé à l'ouverture
             dfOnOpen(); // DEAF-WD
@@ -4299,7 +4318,8 @@ function pairingAuthOk(req) {
 app.get('/pair', (req, res) => {
     if (!pairingAuthOk(req)) return res.status(403).json({ error: 'Indisponible : ADMIN_PASSWORD requis (?key=).' });
     res.json({
-        connected: Boolean(activeSocket && activeSocket.user),
+        connected: waConnected,
+        paired: isPairedCreds(activeSocket && activeSocket.authState && activeSocket.authState.creds),
         pairingCode: lastPairingCode,
         pairingCodeAgeSec: lastPairingCode ? Math.round((Date.now() - lastPairingCodeAt) / 1000) : null,
         qrAvailable: Boolean(lastQrString),
