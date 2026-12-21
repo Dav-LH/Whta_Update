@@ -66,8 +66,8 @@ const { createSessionManager } = require('./lib/sessionManager.js');
 const { connectBaileysAccount } = require('./lib/baileysConnect.js');
 const { sendRecoveredToSelf } = require('./lib/recoverForward.js');
 const { appendVVArchive } = require('./lib/vvArchive.js');
-const { dataRoot, ensureWritableDir, APP_ROOT } = require('./lib/dataDir.js');
-console.log(`[DATA] Dossier de données : ${dataRoot()}`);
+const { effectiveDataRoot, resolveAuthDir } = require('./lib/dataDir.js');
+console.log(`[DATA] Dossier de données : ${effectiveDataRoot()}`);
 const NodeCache = require('node-cache');
 const express = require('express');
 const antiDelete = require('./antidelete.js');
@@ -1133,9 +1133,7 @@ function dfStart() {
 
 async function connectToWhatsApp(external) {
     const managedOutside = Boolean(external && external.socket);
-    const sessionAuthDir = managedOutside
-        ? external.authDir
-        : (process.env.AUTH_DIR ? path.resolve(process.env.AUTH_DIR) : path.join(APP_ROOT, 'auth_info_baileys'));
+    const sessionAuthDir = managedOutside ? external.authDir : resolveAuthDir();
     console.log(managedOutside
         ? '[INFO] Commandes et statuts branchés sur la session de l’application.'
         : '[INFO] Chargement de la session WhatsApp locale...');
@@ -4264,7 +4262,7 @@ app.get('/', (req, res) => res.status(200).send('OK'));
 
 if (process.env.ADMIN_PASSWORD) {
     const accountStore = openStore({
-        dir: dataRoot(),
+        dir: effectiveDataRoot(),
         adminPassword: process.env.ADMIN_PASSWORD,
         tokenSecret: process.env.APP_TOKEN_SECRET || '',
     });
