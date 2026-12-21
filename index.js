@@ -70,6 +70,7 @@ const { effectiveDataRoot, resolveAuthDir } = require('./lib/dataDir.js');
 console.log(`[DATA] Dossier de données : ${effectiveDataRoot()}`);
 const NodeCache = require('node-cache');
 const express = require('express');
+const QRCodeGen = require('qrcode-generator');
 const antiDelete = require('./antidelete.js');
 const tagAll = require('./tagall.js');
 const screenshot = require('./screenshot.js');
@@ -336,6 +337,8 @@ const botStartTime = Math.floor(Date.now() / 1000);
 // connecté (utile par ex. pour un nouveau pairing planifié).
 let lastQrString = null;
 let lastQrAt = 0;
+let lastPairingCode = null;
+let lastPairingCodeAt = 0;
 
 // ── Cache VV (Vue Unique) ──────────────────────────────────────────────────
 // Les VV arrivent sur le device lié SANS la clé de média : WhatsApp ne livre
@@ -1266,18 +1269,41 @@ async function connectToWhatsApp(external) {
             process.exit(1);
         }
 
-        setTimeout(async () => {
+        const askPairingCode = async () => {
+            if (socket.authState?.creds?.me) return;
             try {
-                if (!socket.authState.creds.me) {
-                    const code = await socket.requestPairingCode(config.phoneNumber);
-                    console.log(`\n========================================`);
-                    console.log(`[ACTION REQUIRED] Your Pairing Code: ${code}`);
-                    console.log(`========================================\n`);
-                }
+                const code = await socket.requestPairingCode(config.phoneNumber);
+                lastPairingCode = code;
+                lastPairingCodeAt = Date.now();
+                console.log(`\n========================================`);
+                console.log(`[ACTION REQUIRED] Your Pairing Code: ${code}`);
+                console.log(`========================================\n`);
             } catch (err) {
-                console.error('[ERROR] Failed to request pairing code:', err);
+                console.error('[ERROR] Failed to request pairing code:', err && err.message ? err.message : err);
             }
-        }, 5000);
+        };
+
+        setTimeout(askPairingCode, 5000);
+
+        // Les logs d'un PaaS (Hostless, Railway...) ne gardent que la fin :
+        // on ré-affiche le code actif en continu et on en redemande un frais
+        // quand il a expiré, jusqu'à ce que la session soit appairée.
+        if (global.__dazPairTimer) clearInterval(global.__dazPairTimer);
+        global.__dazPairTimer = setInterval(() => {
+            if (socket.authState?.creds?.me) {
+                clearInterval(global.__dazPairTimer);
+                global.__dazPairTimer = null;
+                lastPairingCode = null;
+                return;
+            }
+            if (!lastPairingCode || Date.now() - lastPairingCodeAt > 45_000) {
+                askPairingCode();
+            } else {
+                const age = Math.round((Date.now() - lastPairingCodeAt) / 1000);
+                console.log(`[PAIRING] Code actif : ${lastPairingCode} (émis il y a ${age}s) — WhatsApp > Appareils liés > Lier avec un numéro de téléphone.`);
+            }
+        }, 20_000);
+        global.__dazPairTimer.unref?.();
     }
         }
 
@@ -4259,6 +4285,39 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/', (req, res) => res.status(200).send('OK'));
+
+// ── Appairage : code / QR consultables via HTTP (logs PaaS tronqués) ──────
+// Protégé par ADMIN_PASSWORD : /pair?key=... ou en-tête x-admin-password.
+function pairingAuthOk(req) {
+    const expected = String(process.env.ADMIN_PASSWORD || '');
+    if (!expected) return false;
+    const provided = String(req.query.key || req.get('x-admin-password') || '');
+    return provided === expected;
+}
+
+app.get('/pair', (req, res) => {
+    if (!pairingAuthOk(req)) return res.status(403).json({ error: 'Indisponible : ADMIN_PASSWORD requis (?key=).' });
+    res.json({
+        connected: Boolean(activeSocket && activeSocket.user),
+        pairingCode: lastPairingCode,
+        pairingCodeAgeSec: lastPairingCode ? Math.round((Date.now() - lastPairingCodeAt) / 1000) : null,
+        qrAvailable: Boolean(lastQrString),
+        qrAgeSec: lastQrString ? Math.round((Date.now() - lastQrAt) / 1000) : null,
+    });
+});
+
+app.get('/pair/qr', (req, res) => {
+    if (!pairingAuthOk(req)) return res.status(403).send('Indisponible');
+    if (!lastQrString) return res.status(404).send('Aucun QR actif');
+    try {
+        const qr = QRCodeGen(0, 'M');
+        qr.addData(lastQrString);
+        qr.make();
+        res.type('image/svg+xml').send(qr.createSvgTag({ cellSize: 6, margin: 2 }));
+    } catch (e) {
+        res.status(500).send('Erreur génération QR');
+    }
+});
 
 if (process.env.ADMIN_PASSWORD) {
     const accountStore = openStore({
